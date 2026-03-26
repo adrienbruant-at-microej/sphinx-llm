@@ -16,6 +16,7 @@ from importlib.metadata import PackageNotFoundError, metadata
 from pathlib import Path
 from typing import Any, Union
 
+from docutils import nodes
 from sphinx.application import Sphinx
 from sphinx.errors import ExtensionError
 from sphinx.util import logging
@@ -31,6 +32,8 @@ class MarkdownGenerator:
     def __init__(self, app: Sphinx):
         self.app = app
         self.generated_markdown_files = []  # Track generated markdown files
+        self.page_docnames = {}  # Maps primary target Path -> docname
+        self.meta_descriptions = {}  # Maps docname -> description from .. meta::
         self.outdir = None
         self.md_build_dir = None
         self.md_build_process = None
@@ -42,6 +45,14 @@ class MarkdownGenerator:
     def setup(self):
         """Set up the extension."""
         self.app.connect("builder-inited", self.build_llms_txt)
+        self.app.connect("doctree-resolved", self.collect_meta_descriptions)
+
+    def collect_meta_descriptions(self, app, doctree, docname):
+        """Collect meta descriptions from doctree nodes."""
+        for node in doctree.findall(nodes.meta):
+            if node.get("name") == "description":
+                self.meta_descriptions[docname] = node.get("content", "")
+                break
 
     def build_llms_txt(self, app: Sphinx):
         """Generate markdown files using sphinx_markdown_builder and concatenate them into llms.txt."""
@@ -274,6 +285,9 @@ class MarkdownGenerator:
             # Only add the primary target to avoid duplicates in llms-full.txt
             if primary_target:
                 self.generated_markdown_files.append(primary_target)
+                rel_path = md_file.relative_to(self.md_build_dir)
+                docname = str(rel_path.with_suffix(""))
+                self.page_docnames[primary_target] = docname
 
         logger.info(f"Generated {len(self.generated_markdown_files)} context files")
 
@@ -385,6 +399,10 @@ class MarkdownGenerator:
 
     def get_page_description(self, md_file: Path) -> str:
         """Get a brief description of the page content."""
+        docname = self.page_docnames.get(md_file)
+        if docname and docname in self.meta_descriptions:
+            return self.meta_descriptions[docname]
+
         try:
             with open(md_file, encoding="utf-8") as f:
                 content = f.read()

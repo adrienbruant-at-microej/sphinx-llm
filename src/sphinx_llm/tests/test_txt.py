@@ -175,6 +175,35 @@ def test_llms_txt_does_not_use_anchor_tag_as_description(sphinx_build):
     )
 
 
+def test_llms_txt_uses_metadata_description(sphinx_build):
+    """Test that pages with :description: metadata use it in llms.txt."""
+    _, build_dir, _ = sphinx_build
+
+    llms_txt_path = build_dir / "llms.txt"
+    content = llms_txt_path.read_text(encoding="utf-8")
+
+    # apples.rst has :description: set
+    assert "A step-by-step guide to safely feeding apples to a friendly pig." in content
+
+
+def test_llms_txt_falls_back_without_metadata(sphinx_build):
+    """Test that pages without :description: metadata fall back to auto-extraction."""
+    _, build_dir, _ = sphinx_build
+
+    llms_txt_path = build_dir / "llms.txt"
+    content = llms_txt_path.read_text(encoding="utf-8")
+
+    # nested/example.rst has no :description: metadata, so it should use auto-extraction
+    # Find the line for the example page and verify it has a description (not empty)
+    example_pattern = re.compile(r"-\s+\[.*\]\(.*example.*\):\s*(.+)")
+    match = example_pattern.search(content)
+    assert match is not None, "Example page should have an entry in llms.txt"
+    description = match.group(1).strip()
+    assert len(description) > 0, "Fallback description should not be empty"
+    # Should NOT contain the metadata description from other pages
+    assert "step-by-step guide" not in description
+
+
 @pytest.mark.parametrize(
     "sphinx_build_with_suffix_mode_config",
     [

@@ -6,6 +6,9 @@
 Welcome to sphinx-llm's documentation!
 ======================================
 
+.. meta::
+   :description: Home page for sphinx-llm documentation and guides.
+
 .. toctree::
    :maxdepth: 2
    :caption: Contents:

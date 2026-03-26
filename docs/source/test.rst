@@ -1,6 +1,9 @@
 Testing page
 ============
 
+.. meta::
+   :description: A testing page demonstrating the docref directive.
+
 
 .. docref:: apples
    :hash: 31ec12a54205539af3cde39b254ec766

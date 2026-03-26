@@ -1,6 +1,9 @@
 Feeding Apples to a Friendly Pig
 ================================
 
+.. meta::
+   :description: A step-by-step guide to safely feeding apples to a friendly pig.
+
 Introduction
 ------------
 Feeding apples to a friendly pig can be a wonderful experience for both you and the pig. Pigs are intelligent and social animals that enjoy a variety of foods, including apples. This guide will walk you through the steps to safely and effectively feed apples to a pig.
