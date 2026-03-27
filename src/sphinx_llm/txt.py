@@ -479,6 +479,7 @@ class MarkdownGenerator:
                     continue
 
                 entry_title = self.extract_title_from_markdown(md_file)
+                # os.path.relpath handles sibling directories (Path.relative_to cannot)
                 rel_path = os.path.relpath(md_file, llms_txt_dir)
                 entry_description = (
                     self._get_meta_description(docname)
