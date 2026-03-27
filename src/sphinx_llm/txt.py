@@ -72,7 +72,7 @@ class MarkdownGenerator:
                         self.meta_descriptions[docname] = node.get("content", "")
                         break
             except Exception:
-                pass
+                logger.debug("Could not load doctree for %s", docname, exc_info=True)
 
     def build_llms_txt(self, app: Sphinx):
         """Generate markdown files using sphinx_markdown_builder and concatenate them into llms.txt."""
@@ -456,7 +456,11 @@ class MarkdownGenerator:
                 sitemap.write(f"> {line}\n")
             sitemap.write("\n\n")
 
-            if is_root and hasattr(self.app.config, "copyright") and self.app.config.copyright:
+            if (
+                is_root
+                and hasattr(self.app.config, "copyright")
+                and self.app.config.copyright
+            ):
                 sitemap.write(f"{self.app.config.copyright}\n\n")
 
             sitemap.write("## Pages\n\n")
@@ -464,7 +468,9 @@ class MarkdownGenerator:
             for docname in entry_docnames:
                 md_file = self.docname_to_mdfile.get(docname)
                 if not md_file or not md_file.exists():
-                    logger.warning(f"No markdown file found for docname '{docname}', skipping")
+                    logger.warning(
+                        f"No markdown file found for docname '{docname}', skipping"
+                    )
                     continue
 
                 entry_title = self.extract_title_from_markdown(md_file)
@@ -475,7 +481,9 @@ class MarkdownGenerator:
             if child_sections:
                 sitemap.write("\n## Sections\n\n")
                 for section_title, rel_llms_path, section_description in child_sections:
-                    sitemap.write(f"- [{section_title}]({rel_llms_path}): {section_description}\n")
+                    sitemap.write(
+                        f"- [{section_title}]({rel_llms_path}): {section_description}\n"
+                    )
 
         logger.info(f"Created llms.txt: {output_path}")
 
@@ -574,7 +582,9 @@ class MarkdownGenerator:
             filename = "llms.txt" if is_root else "llms-sections.txt"
             llms_txt_path = llms_txt_dir / filename
             sections = dir_sections.get(llms_txt_dir, [])
-            self._write_llms_txt(llms_txt_path, title, description, entries, sections, is_root)
+            self._write_llms_txt(
+                llms_txt_path, title, description, entries, sections, is_root
+            )
 
     def extract_title_from_markdown(self, md_file: Path) -> str:
         """Extract the title from a markdown file."""
