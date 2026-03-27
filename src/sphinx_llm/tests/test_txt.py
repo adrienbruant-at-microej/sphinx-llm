@@ -18,6 +18,15 @@ from sphinx.errors import ExtensionError
 from sphinx_llm.txt import MarkdownGenerator
 
 
+def _find_llms_sitemap_files(build_dir: Path) -> list[Path]:
+    """Find all llms.txt and llms-*.txt sitemap files, excluding llms-full.txt."""
+    files = list(build_dir.rglob("llms.txt"))
+    for f in build_dir.rglob("llms-*.txt"):
+        if f.name != "llms-full.txt":
+            files.append(f)
+    return files
+
+
 def _build_sphinx(
     builder: str, confoverrides: dict | None = None
 ) -> Generator[tuple[Sphinx, Path, Path], None, None]:
@@ -474,8 +483,8 @@ def test_hierarchical_child_llms_txt_created(sphinx_build_hierarchical):
     """Test that section/llms.txt is created and lists child pages."""
     _, build_dir, _ = sphinx_build_hierarchical
 
-    section_llms = build_dir / "section" / "llms-sections.txt"
-    assert section_llms.exists(), "section/llms-sections.txt should exist"
+    section_llms = build_dir / "section" / "llms-section.txt"
+    assert section_llms.exists(), "section/llms-section.txt should exist"
     content = section_llms.read_text(encoding="utf-8")
 
     assert re.search(r"\[Page One\]", content), (
@@ -491,9 +500,10 @@ def test_hierarchical_leaf_no_llms_txt(sphinx_build_hierarchical):
     _, build_dir, _ = sphinx_build_hierarchical
 
     # nested/example is a leaf — nested/ should not get its own llms.txt
-    nested_llms = build_dir / "nested" / "llms-sections.txt"
-    assert not nested_llms.exists(), (
-        "Leaf directory 'nested/' should not have its own llms-sections.txt"
+    # nested/example is a leaf — no llms-*.txt should exist in nested/
+    nested_llms = list((build_dir / "nested").glob("llms-*.txt")) if (build_dir / "nested").exists() else []
+    assert not nested_llms, (
+        f"Leaf directory 'nested/' should not have any llms-*.txt files, found: {nested_llms}"
     )
 
 
@@ -505,12 +515,12 @@ def test_hierarchical_root_has_sections_block(sphinx_build_hierarchical):
     content = llms_txt_path.read_text(encoding="utf-8")
 
     assert "## Sections" in content, "Root llms.txt should have a '## Sections' block"
-    assert re.search(r"\[Section\]\(.*llms-sections\.txt\)", content), (
-        "Root should link to section/llms-sections.txt"
+    assert re.search(r"\[Section\]\(.*llms-section\.txt\)", content), (
+        "Root should link to section/llms-section.txt"
     )
     # Section entry should include the meta description from section/index.rst
     assert re.search(
-        r"\[Section\]\(.*llms-sections\.txt\): A section with child pages for testing hierarchical llms\.txt\.",
+        r"\[Section\]\(.*llms-section\.txt\): A section with child pages for testing hierarchical llms\.txt\.",
         content,
     ), "Section entry should include its meta description"
 
@@ -521,9 +531,7 @@ def test_hierarchical_no_empty_descriptions(sphinx_build_hierarchical):
 
     entry_pattern = re.compile(r"^- \[.*\]\(.*\):\s*$", re.MULTILINE)
 
-    for llms_txt in list(build_dir.rglob("llms.txt")) + list(
-        build_dir.rglob("llms-sections.txt")
-    ):
+    for llms_txt in _find_llms_sitemap_files(build_dir):
         content = llms_txt.read_text(encoding="utf-8")
         empty_matches = entry_pattern.findall(content)
         assert not empty_matches, (
@@ -538,9 +546,7 @@ def test_hierarchical_links_resolve(sphinx_build_hierarchical):
 
     url_pattern = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
-    for llms_txt in list(build_dir.rglob("llms.txt")) + list(
-        build_dir.rglob("llms-sections.txt")
-    ):
+    for llms_txt in _find_llms_sitemap_files(build_dir):
         content = llms_txt.read_text(encoding="utf-8")
         matches = url_pattern.findall(content)
 

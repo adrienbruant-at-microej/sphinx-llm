@@ -409,12 +409,17 @@ class MarkdownGenerator:
             return []
         return self.app.env.toctree_includes.get(docname, [])
 
-    def _get_llms_txt_dir(self, docname: str) -> Path:
-        """Get the output directory where this docname's llms.txt should be placed."""
+    def _get_docname_output_dir(self, docname: str) -> Path:
+        """Get the output directory where this docname's HTML lives."""
         parent = Path(docname).parent
         if str(parent) == ".":
             return self.outdir
         return self.outdir / parent
+
+    @staticmethod
+    def _slugify(text: str) -> str:
+        """Convert text to a URL-friendly slug."""
+        return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
     def _get_title_for_docname(self, docname: str) -> str:
         """Get title for a docname by looking up its markdown file."""
@@ -490,107 +495,69 @@ class MarkdownGenerator:
 
         logger.info(f"Created llms.txt: {output_path}")
 
-    def _collect_toctree_entries(
-        self,
-        docname: str,
-        parent_dir: Path,
-        dir_entries: dict[Path, list[str]],
-        dir_sections: dict[Path, list[tuple[str, str, str]]],
-        dir_meta: dict[Path, tuple[str, str, bool]],
-        visited: set,
-    ):
-        """Recursively collect toctree entries grouped by output directory.
+    def _get_description_for_docname(self, docname: str) -> str:
+        """Get description for a docname, falling back to content extraction."""
+        desc = self._get_meta_description(docname)
+        if desc:
+            return desc
+        md_file = self.docname_to_mdfile.get(docname)
+        if md_file:
+            return self.get_page_description(md_file)
+        return ""
 
-        Multiple documents in the same directory may have toctree children.
-        This method collects all entries per directory so each llms.txt is
-        written exactly once with merged contents.
+    def _create_section_file(
+        self, docname: str, visited: set, is_root: bool = False
+    ) -> Path:
+        """Recursively create a llms.txt/llms-{slug}.txt file for a toctree parent.
+
+        Returns the output path of the created file so parents can link to it.
         """
-        if docname in visited:
-            return
         visited.add(docname)
 
         children = self._get_toctree_children(docname)
-        if not children:
-            return
 
-        llms_txt_dir = self._get_llms_txt_dir(docname)
+        if is_root:
+            output_path = self.outdir / "llms.txt"
+            title = getattr(self.app.config, "project", "Documentation")
+            description = self.get_project_description()
+        else:
+            title = self._get_title_for_docname(docname)
+            slug = self._slugify(title)
+            output_dir = self._get_docname_output_dir(docname)
+            output_path = output_dir / f"llms-{slug}.txt"
+            description = self._get_description_for_docname(docname)
 
-        # Initialize this directory's data if first time seeing it
-        if llms_txt_dir not in dir_entries:
-            dir_entries[llms_txt_dir] = []
-            dir_sections[llms_txt_dir] = []
+        # Partition children into leaf pages and section subtrees
+        page_docnames = []
+        section_entries: list[tuple[str, str, str]] = []
 
-            root_doc = getattr(self.app.config, "root_doc", "index")
-            is_root = docname == root_doc
-            if is_root:
-                title = getattr(self.app.config, "project", "Documentation")
-                description = self.get_project_description()
-            else:
-                title = self._get_title_for_docname(docname)
-                description = self._get_meta_description(docname)
-            dir_meta[llms_txt_dir] = (title, description, is_root)
-
-        # Partition children into leaf pages and sections
         for child in children:
+            if child in visited:
+                continue
             if self._get_toctree_children(child):
-                child_llms_dir = self._get_llms_txt_dir(child)
-
-                if child_llms_dir != llms_txt_dir:
-                    # Different directory — section link only (not a page)
-                    child_llms_path = child_llms_dir / "llms-sections.txt"
-                    child_title = self._get_title_for_docname(child)
-                    child_md = self.docname_to_mdfile.get(child)
-                    child_description = self._get_meta_description(child) or (
-                        self.get_page_description(child_md) if child_md else ""
-                    )
-                    rel = os.path.relpath(child_llms_path, llms_txt_dir)
-                    section_entry = (child_title, rel, child_description)
-                    if section_entry not in dir_sections[llms_txt_dir]:
-                        dir_sections[llms_txt_dir].append(section_entry)
-                else:
-                    # Same directory — list as page (no separate llms.txt)
-                    dir_entries[llms_txt_dir].append(child)
-
-                self._collect_toctree_entries(
-                    child, llms_txt_dir, dir_entries, dir_sections, dir_meta, visited
-                )
+                # Child has its own toctree — recurse to create its section file
+                child_path = self._create_section_file(child, visited)
+                child_title = self._get_title_for_docname(child)
+                child_description = self._get_description_for_docname(child)
+                # os.path.relpath handles sibling directories (Path.relative_to cannot)
+                rel = os.path.relpath(child_path, output_path.parent)
+                section_entries.append((child_title, rel, child_description))
             else:
-                # Leaf child — page entry
-                dir_entries[llms_txt_dir].append(child)
+                page_docnames.append(child)
+
+        self._write_llms_txt(
+            output_path, title, description, page_docnames, section_entries, is_root
+        )
+        return output_path
 
     def _create_hierarchical_sitemaps(self, docname: str):
         """Create hierarchical llms.txt files following the toctree structure.
 
-        Uses a two-pass approach: first collects all entries grouped by output
-        directory, then writes each llms.txt exactly once.
+        Each toctree parent gets its own uniquely-named file (llms-{slug}.txt),
+        co-located with its HTML output. The root document uses llms.txt.
         """
-        dir_entries: dict[Path, list[str]] = {}
-        dir_sections: dict[Path, list[tuple[str, str, str]]] = {}
-        dir_meta: dict[Path, tuple[str, str, bool]] = {}
         visited: set = set()
-
-        self._collect_toctree_entries(
-            docname, self.outdir, dir_entries, dir_sections, dir_meta, visited
-        )
-
-        # Handle root with no toctree — still create an empty llms.txt
-        root_dir = self._get_llms_txt_dir(docname)
-        if root_dir not in dir_entries:
-            title = getattr(self.app.config, "project", "Documentation")
-            description = self.get_project_description()
-            dir_entries[root_dir] = []
-            dir_sections[root_dir] = []
-            dir_meta[root_dir] = (title, description, True)
-
-        # Write one llms.txt / llms-sections.txt per directory
-        for llms_txt_dir, entries in dir_entries.items():
-            title, description, is_root = dir_meta[llms_txt_dir]
-            filename = "llms.txt" if is_root else "llms-sections.txt"
-            llms_txt_path = llms_txt_dir / filename
-            sections = dir_sections.get(llms_txt_dir, [])
-            self._write_llms_txt(
-                llms_txt_path, title, description, entries, sections, is_root
-            )
+        self._create_section_file(docname, visited, is_root=True)
 
     def extract_title_from_markdown(self, md_file: Path) -> str:
         """Extract the title from a markdown file."""
