@@ -410,7 +410,9 @@ def test_markdown_files_still_created_when_full_disabled(sphinx_build_no_llms_fu
         ("dirhtml", True),
     ]
 )
-def sphinx_build_hierarchical(request) -> Generator[tuple[Sphinx, Path, Path], None, None]:
+def sphinx_build_hierarchical(
+    request,
+) -> Generator[tuple[Sphinx, Path, Path], None, None]:
     """Build Sphinx docs with hierarchical llms.txt enabled."""
     builder, parallel = request.param
     yield from _build_sphinx(
@@ -457,9 +459,7 @@ def test_hierarchical_root_only_lists_first_level(sphinx_build_hierarchical):
     # Section entry should be in Sections
     assert "## Sections" in content, "Root should have a Sections block"
     sections_block = content.split("## Sections")[1]
-    assert re.search(r"\[Section\]", sections_block), (
-        "Sections should list 'Section'"
-    )
+    assert re.search(r"\[Section\]", sections_block), "Sections should list 'Section'"
 
     # Root should NOT list second-level entries
     assert not re.search(r"\[Page One\]", content), (
@@ -478,8 +478,12 @@ def test_hierarchical_child_llms_txt_created(sphinx_build_hierarchical):
     assert section_llms.exists(), "section/llms-sections.txt should exist"
     content = section_llms.read_text(encoding="utf-8")
 
-    assert re.search(r"\[Page One\]", content), "section/llms.txt should list 'Page One'"
-    assert re.search(r"\[Page Two\]", content), "section/llms.txt should list 'Page Two'"
+    assert re.search(r"\[Page One\]", content), (
+        "section/llms.txt should list 'Page One'"
+    )
+    assert re.search(r"\[Page Two\]", content), (
+        "section/llms.txt should list 'Page Two'"
+    )
 
 
 def test_hierarchical_leaf_no_llms_txt(sphinx_build_hierarchical):
@@ -511,13 +515,32 @@ def test_hierarchical_root_has_sections_block(sphinx_build_hierarchical):
     ), "Section entry should include its meta description"
 
 
+def test_hierarchical_no_empty_descriptions(sphinx_build_hierarchical):
+    """Test that no entries in hierarchical llms.txt files have empty descriptions."""
+    _, build_dir, _ = sphinx_build_hierarchical
+
+    entry_pattern = re.compile(r"^- \[.*\]\(.*\):\s*$", re.MULTILINE)
+
+    for llms_txt in list(build_dir.rglob("llms.txt")) + list(
+        build_dir.rglob("llms-sections.txt")
+    ):
+        content = llms_txt.read_text(encoding="utf-8")
+        empty_matches = entry_pattern.findall(content)
+        assert not empty_matches, (
+            f"Found entries with empty descriptions in {llms_txt.relative_to(build_dir)}: "
+            f"{empty_matches}"
+        )
+
+
 def test_hierarchical_links_resolve(sphinx_build_hierarchical):
     """Test that all links in all llms.txt files point to existing files."""
     _, build_dir, _ = sphinx_build_hierarchical
 
     url_pattern = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
-    for llms_txt in list(build_dir.rglob("llms.txt")) + list(build_dir.rglob("llms-sections.txt")):
+    for llms_txt in list(build_dir.rglob("llms.txt")) + list(
+        build_dir.rglob("llms-sections.txt")
+    ):
         content = llms_txt.read_text(encoding="utf-8")
         matches = url_pattern.findall(content)
 

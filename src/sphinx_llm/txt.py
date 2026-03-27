@@ -475,7 +475,10 @@ class MarkdownGenerator:
 
                 entry_title = self.extract_title_from_markdown(md_file)
                 rel_path = os.path.relpath(md_file, llms_txt_dir)
-                entry_description = self._get_meta_description(docname)
+                entry_description = (
+                    self._get_meta_description(docname)
+                    or self.get_page_description(md_file)
+                )
                 sitemap.write(f"- [{entry_title}]({rel_path}): {entry_description}\n")
 
             if child_sections:
@@ -536,7 +539,10 @@ class MarkdownGenerator:
                     # Different directory — section link only (not a page)
                     child_llms_path = child_llms_dir / "llms-sections.txt"
                     child_title = self._get_title_for_docname(child)
-                    child_description = self._get_meta_description(child)
+                    child_md = self.docname_to_mdfile.get(child)
+                    child_description = self._get_meta_description(child) or (
+                        self.get_page_description(child_md) if child_md else ""
+                    )
                     rel = os.path.relpath(child_llms_path, llms_txt_dir)
                     section_entry = (child_title, rel, child_description)
                     if section_entry not in dir_sections[llms_txt_dir]:
