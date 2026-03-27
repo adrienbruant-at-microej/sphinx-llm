@@ -7,6 +7,7 @@ This extension hooks into the Sphinx build process to create markdown versions
 of all documents using the sphinx_markdown_builder.
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -33,6 +34,7 @@ class MarkdownGenerator:
         self.app = app
         self.generated_markdown_files = []  # Track generated markdown files
         self.page_docnames = {}  # Maps primary target Path -> docname
+        self.docname_to_mdfile = {}  # Maps docname -> primary target Path
         self.meta_descriptions = {}  # Maps docname -> description from .. meta::
         self.outdir = None
         self.md_build_dir = None
@@ -48,11 +50,29 @@ class MarkdownGenerator:
         self.app.connect("doctree-resolved", self.collect_meta_descriptions)
 
     def collect_meta_descriptions(self, app, doctree, docname):
-        """Collect meta descriptions from doctree nodes."""
+        """Collect meta descriptions from doctree nodes during build."""
         for node in doctree.findall(nodes.meta):
             if node.get("name") == "description":
                 self.meta_descriptions[docname] = node.get("content", "")
                 break
+
+    def _load_all_meta_descriptions(self):
+        """Load meta descriptions from all doctrees (cached or fresh).
+
+        On incremental builds, doctree-resolved only fires for changed pages.
+        This method reads all cached doctrees to ensure complete coverage.
+        """
+        for docname in self.app.env.all_docs:
+            if docname in self.meta_descriptions:
+                continue
+            try:
+                doctree = self.app.env.get_doctree(docname)
+                for node in doctree.findall(nodes.meta):
+                    if node.get("name") == "description":
+                        self.meta_descriptions[docname] = node.get("content", "")
+                        break
+            except Exception:
+                pass
 
     def build_llms_txt(self, app: Sphinx):
         """Generate markdown files using sphinx_markdown_builder and concatenate them into llms.txt."""
@@ -121,6 +141,9 @@ class MarkdownGenerator:
         try:
             # Copy markdown files to the main output directory
             self.copy_markdown_files()
+
+            # Load meta descriptions from all doctrees (including cached)
+            self._load_all_meta_descriptions()
 
             # Concatenate all markdown files into llms-full.txt
             if getattr(self.app.config, "llms_txt_full_build", True):
@@ -288,6 +311,7 @@ class MarkdownGenerator:
                 rel_path = md_file.relative_to(self.md_build_dir)
                 docname = str(rel_path.with_suffix(""))
                 self.page_docnames[primary_target] = docname
+                self.docname_to_mdfile[docname] = primary_target
 
         logger.info(f"Generated {len(self.generated_markdown_files)} context files")
 
@@ -330,7 +354,15 @@ class MarkdownGenerator:
         return f"Documentation for {project_title}"
 
     def create_sitemap(self):
-        """Create a markdown sitemap in llms.txt."""
+        """Create llms.txt sitemap(s) — flat or hierarchical based on config."""
+        if getattr(self.app.config, "llms_txt_hierarchical", False):
+            root_doc = getattr(self.app.config, "root_doc", "index")
+            self._create_hierarchical_sitemaps(root_doc)
+        else:
+            self._create_flat_sitemap()
+
+    def _create_flat_sitemap(self):
+        """Create a single flat markdown sitemap in llms.txt."""
         llms_txt_path = self.outdir / "llms.txt"
 
         with open(llms_txt_path, "w", encoding="utf-8") as sitemap:
@@ -370,6 +402,179 @@ class MarkdownGenerator:
                 )
 
             logger.info(f"Created llms.txt sitemap: {llms_txt_path}")
+
+    def _get_toctree_children(self, docname: str) -> list[str]:
+        """Get direct toctree children of a document from the Sphinx environment."""
+        if not hasattr(self.app.env, "toctree_includes"):
+            return []
+        return self.app.env.toctree_includes.get(docname, [])
+
+    def _get_llms_txt_dir(self, docname: str) -> Path:
+        """Get the output directory where this docname's llms.txt should be placed."""
+        parent = Path(docname).parent
+        if str(parent) == ".":
+            return self.outdir
+        return self.outdir / parent
+
+    def _get_title_for_docname(self, docname: str) -> str:
+        """Get title for a docname by looking up its markdown file."""
+        md_file = self.docname_to_mdfile.get(docname)
+        if md_file and md_file.exists():
+            return self.extract_title_from_markdown(md_file)
+        return docname.split("/")[-1].replace("_", " ").title()
+
+    def _get_meta_description(self, docname: str) -> str:
+        """Get the meta description for a docname from .. meta:: :description:."""
+        return self.meta_descriptions.get(docname, "")
+
+    def _write_llms_txt(
+        self,
+        output_path: Path,
+        title: str,
+        description: str,
+        entry_docnames: list[str],
+        child_sections: list[tuple[str, str, str]],
+        is_root: bool = False,
+    ):
+        """Write a single llms.txt file.
+
+        Args:
+            output_path: Path to write the llms.txt file.
+            title: Title for the llms.txt header.
+            description: Description for the llms.txt header.
+            entry_docnames: List of docnames to list as page entries.
+            child_sections: List of (title, relative_path_to_child_llms_txt, description).
+            is_root: Whether this is the root llms.txt (includes copyright).
+        """
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        llms_txt_dir = output_path.parent
+
+        with open(output_path, "w", encoding="utf-8") as sitemap:
+            sitemap.write(f"# {title}\n\n")
+
+            for line in description.strip().split("\n"):
+                sitemap.write(f"> {line}\n")
+            sitemap.write("\n\n")
+
+            if is_root and hasattr(self.app.config, "copyright") and self.app.config.copyright:
+                sitemap.write(f"{self.app.config.copyright}\n\n")
+
+            sitemap.write("## Pages\n\n")
+
+            for docname in entry_docnames:
+                md_file = self.docname_to_mdfile.get(docname)
+                if not md_file or not md_file.exists():
+                    logger.warning(f"No markdown file found for docname '{docname}', skipping")
+                    continue
+
+                entry_title = self.extract_title_from_markdown(md_file)
+                rel_path = os.path.relpath(md_file, llms_txt_dir)
+                entry_description = self._get_meta_description(docname)
+                sitemap.write(f"- [{entry_title}]({rel_path}): {entry_description}\n")
+
+            if child_sections:
+                sitemap.write("\n## Sections\n\n")
+                for section_title, rel_llms_path, section_description in child_sections:
+                    sitemap.write(f"- [{section_title}]({rel_llms_path}): {section_description}\n")
+
+        logger.info(f"Created llms.txt: {output_path}")
+
+    def _collect_toctree_entries(
+        self,
+        docname: str,
+        parent_dir: Path,
+        dir_entries: dict[Path, list[str]],
+        dir_sections: dict[Path, list[tuple[str, str]]],
+        dir_meta: dict[Path, tuple[str, str, bool]],
+        visited: set,
+    ):
+        """Recursively collect toctree entries grouped by output directory.
+
+        Multiple documents in the same directory may have toctree children.
+        This method collects all entries per directory so each llms.txt is
+        written exactly once with merged contents.
+        """
+        if docname in visited:
+            return
+        visited.add(docname)
+
+        children = self._get_toctree_children(docname)
+        if not children:
+            return
+
+        llms_txt_dir = self._get_llms_txt_dir(docname)
+
+        # Initialize this directory's data if first time seeing it
+        if llms_txt_dir not in dir_entries:
+            dir_entries[llms_txt_dir] = []
+            dir_sections[llms_txt_dir] = []
+
+            root_doc = getattr(self.app.config, "root_doc", "index")
+            is_root = docname == root_doc
+            if is_root:
+                title = getattr(self.app.config, "project", "Documentation")
+                description = self.get_project_description()
+            else:
+                title = self._get_title_for_docname(docname)
+                description = self._get_meta_description(docname)
+            dir_meta[llms_txt_dir] = (title, description, is_root)
+
+        # Partition children into leaf pages and sections
+        for child in children:
+            if self._get_toctree_children(child):
+                child_llms_dir = self._get_llms_txt_dir(child)
+
+                if child_llms_dir != llms_txt_dir:
+                    # Different directory — section link only (not a page)
+                    child_llms_path = child_llms_dir / "llms-sections.txt"
+                    child_title = self._get_title_for_docname(child)
+                    child_description = self._get_meta_description(child)
+                    rel = os.path.relpath(child_llms_path, llms_txt_dir)
+                    section_entry = (child_title, rel, child_description)
+                    if section_entry not in dir_sections[llms_txt_dir]:
+                        dir_sections[llms_txt_dir].append(section_entry)
+                else:
+                    # Same directory — list as page (no separate llms.txt)
+                    dir_entries[llms_txt_dir].append(child)
+
+                self._collect_toctree_entries(
+                    child, llms_txt_dir, dir_entries, dir_sections, dir_meta, visited
+                )
+            else:
+                # Leaf child — page entry
+                dir_entries[llms_txt_dir].append(child)
+
+    def _create_hierarchical_sitemaps(self, docname: str):
+        """Create hierarchical llms.txt files following the toctree structure.
+
+        Uses a two-pass approach: first collects all entries grouped by output
+        directory, then writes each llms.txt exactly once.
+        """
+        dir_entries: dict[Path, list[str]] = {}
+        dir_sections: dict[Path, list[tuple[str, str, str]]] = {}
+        dir_meta: dict[Path, tuple[str, str, bool]] = {}
+        visited: set = set()
+
+        self._collect_toctree_entries(
+            docname, self.outdir, dir_entries, dir_sections, dir_meta, visited
+        )
+
+        # Handle root with no toctree — still create an empty llms.txt
+        root_dir = self._get_llms_txt_dir(docname)
+        if root_dir not in dir_entries:
+            title = getattr(self.app.config, "project", "Documentation")
+            description = self.get_project_description()
+            dir_entries[root_dir] = []
+            dir_sections[root_dir] = []
+            dir_meta[root_dir] = (title, description, True)
+
+        # Write one llms.txt / llms-sections.txt per directory
+        for llms_txt_dir, entries in dir_entries.items():
+            title, description, is_root = dir_meta[llms_txt_dir]
+            filename = "llms.txt" if is_root else "llms-sections.txt"
+            llms_txt_path = llms_txt_dir / filename
+            sections = dir_sections.get(llms_txt_dir, [])
+            self._write_llms_txt(llms_txt_path, title, description, entries, sections, is_root)
 
     def extract_title_from_markdown(self, md_file: Path) -> str:
         """Extract the title from a markdown file."""
@@ -449,6 +654,7 @@ def setup(app: Sphinx) -> dict[str, Any]:
     app.add_config_value("llms_txt_build_parallel", True, "env")
     app.add_config_value("llms_txt_suffix_mode", "auto", "env")
     app.add_config_value("llms_txt_full_build", True, "env")
+    app.add_config_value("llms_txt_hierarchical", False, "env")
     generator = MarkdownGenerator(app)
     generator.setup()
 

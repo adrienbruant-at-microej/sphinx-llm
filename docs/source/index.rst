@@ -16,6 +16,7 @@ Welcome to sphinx-llm's documentation!
    test
    apples
    nested/example
+   section/index
 
 
 Indices and tables

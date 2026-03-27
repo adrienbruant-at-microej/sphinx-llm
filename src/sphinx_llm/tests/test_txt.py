@@ -399,3 +399,131 @@ def test_markdown_files_still_created_when_full_disabled(sphinx_build_no_llms_fu
         assert md_path.exists(), (
             f"Markdown file should still be created when llms-full.txt is disabled: {md_path}"
         )
+
+
+# --- Hierarchical llms.txt tests ---
+
+
+@pytest.fixture(
+    params=[
+        ("html", True),
+        ("dirhtml", True),
+    ]
+)
+def sphinx_build_hierarchical(request) -> Generator[tuple[Sphinx, Path, Path], None, None]:
+    """Build Sphinx docs with hierarchical llms.txt enabled."""
+    builder, parallel = request.param
+    yield from _build_sphinx(
+        builder,
+        {"llms_txt_build_parallel": parallel, "llms_txt_hierarchical": True},
+    )
+
+
+def test_default_is_flat(sphinx_build):
+    """Test that without llms_txt_hierarchical, behavior is flat (backward compat)."""
+    _, build_dir, _ = sphinx_build
+
+    llms_txt_path = build_dir / "llms.txt"
+    content = llms_txt_path.read_text(encoding="utf-8")
+
+    # Flat mode should list section child pages directly
+    assert re.search(r"\[Page One\]", content) or re.search(r"\[Page Two\]", content), (
+        "Flat mode should list all pages including section children"
+    )
+
+
+def test_hierarchical_root_only_lists_first_level(sphinx_build_hierarchical):
+    """Test that root llms.txt only lists first-level toctree entries."""
+    _, build_dir, _ = sphinx_build_hierarchical
+
+    llms_txt_path = build_dir / "llms.txt"
+    assert llms_txt_path.exists(), "Root llms.txt should exist"
+    content = llms_txt_path.read_text(encoding="utf-8")
+
+    # Split into Pages and Sections blocks
+    pages_block = content.split("## Pages")[1]
+    if "## Sections" in pages_block:
+        pages_block = pages_block.split("## Sections")[0]
+
+    # Leaf entries should be in Pages
+    assert re.search(r"\[.*\]\(.*test", pages_block), "Pages should list 'test'"
+    assert re.search(r"\[.*\]\(.*apples", pages_block), "Pages should list 'apples'"
+
+    # Section entry (has children) should NOT be in Pages
+    assert not re.search(r"\[Section\]", pages_block), (
+        "Pages should not list 'Section' (it has children and belongs in Sections)"
+    )
+
+    # Section entry should be in Sections
+    assert "## Sections" in content, "Root should have a Sections block"
+    sections_block = content.split("## Sections")[1]
+    assert re.search(r"\[Section\]", sections_block), (
+        "Sections should list 'Section'"
+    )
+
+    # Root should NOT list second-level entries
+    assert not re.search(r"\[Page One\]", content), (
+        "Root should not list 'Page One' (child of section)"
+    )
+    assert not re.search(r"\[Page Two\]", content), (
+        "Root should not list 'Page Two' (child of section)"
+    )
+
+
+def test_hierarchical_child_llms_txt_created(sphinx_build_hierarchical):
+    """Test that section/llms.txt is created and lists child pages."""
+    _, build_dir, _ = sphinx_build_hierarchical
+
+    section_llms = build_dir / "section" / "llms-sections.txt"
+    assert section_llms.exists(), "section/llms-sections.txt should exist"
+    content = section_llms.read_text(encoding="utf-8")
+
+    assert re.search(r"\[Page One\]", content), "section/llms.txt should list 'Page One'"
+    assert re.search(r"\[Page Two\]", content), "section/llms.txt should list 'Page Two'"
+
+
+def test_hierarchical_leaf_no_llms_txt(sphinx_build_hierarchical):
+    """Test that leaf directories don't get llms.txt files."""
+    _, build_dir, _ = sphinx_build_hierarchical
+
+    # nested/example is a leaf — nested/ should not get its own llms.txt
+    nested_llms = build_dir / "nested" / "llms-sections.txt"
+    assert not nested_llms.exists(), (
+        "Leaf directory 'nested/' should not have its own llms-sections.txt"
+    )
+
+
+def test_hierarchical_root_has_sections_block(sphinx_build_hierarchical):
+    """Test that root llms.txt has a Sections block linking to child llms.txt."""
+    _, build_dir, _ = sphinx_build_hierarchical
+
+    llms_txt_path = build_dir / "llms.txt"
+    content = llms_txt_path.read_text(encoding="utf-8")
+
+    assert "## Sections" in content, "Root llms.txt should have a '## Sections' block"
+    assert re.search(r"\[Section\]\(.*llms-sections\.txt\)", content), (
+        "Root should link to section/llms-sections.txt"
+    )
+    # Section entry should include the meta description from section/index.rst
+    assert re.search(
+        r"\[Section\]\(.*llms-sections\.txt\): A section with child pages for testing hierarchical llms\.txt\.",
+        content,
+    ), "Section entry should include its meta description"
+
+
+def test_hierarchical_links_resolve(sphinx_build_hierarchical):
+    """Test that all links in all llms.txt files point to existing files."""
+    _, build_dir, _ = sphinx_build_hierarchical
+
+    url_pattern = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+
+    for llms_txt in list(build_dir.rglob("llms.txt")) + list(build_dir.rglob("llms-sections.txt")):
+        content = llms_txt.read_text(encoding="utf-8")
+        matches = url_pattern.findall(content)
+
+        for title, url in matches:
+            target = (llms_txt.parent / url).resolve()
+            assert target.exists(), (
+                f"Link [{title}]({url}) in {llms_txt.relative_to(build_dir)} "
+                f"points to non-existent file: {target}"
+            )
