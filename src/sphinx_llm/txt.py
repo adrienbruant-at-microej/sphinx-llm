@@ -495,7 +495,7 @@ class MarkdownGenerator:
         docname: str,
         parent_dir: Path,
         dir_entries: dict[Path, list[str]],
-        dir_sections: dict[Path, list[tuple[str, str]]],
+        dir_sections: dict[Path, list[tuple[str, str, str]]],
         dir_meta: dict[Path, tuple[str, str, bool]],
         visited: set,
     ):
